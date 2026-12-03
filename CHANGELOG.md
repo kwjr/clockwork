@@ -5,6 +5,20 @@ Versions are listed from newest to oldest.
 
 ---
 
+## v1.15.0 — Timecard Detail
+
+### Added
+- **Per-item minutes** — the Daily Summary now lists each entry on its own line as `detail (minutes)`, for example `Reviewed SOW change requests (15)`. Minutes are whole numbers; the project Time column stays in decimal hours.
+- **Copy format** — the copy button outputs the same lines, one per item, separated by line breaks.
+- **Note flags** — Daily Summary marks entries with no detail, thin detail (under 4 words or 20 characters), or text identical to another day's note for the same project in the viewed week. The header shows how many notes need attention.
+- **Detail prompts** — the timer and entry fields now ask for what was done, which part of the project, and why.
+
+### Changed
+- **AI cleanup works per entry** — each entry is rewritten separately, other days' notes for the project are passed as context so wording is not reused, and Apply updates each entry with its own line. Edit the result to exactly one line per entry before applying.
+- Daily Summary column header is now "Detail (minutes per item)".
+
+---
+
 ## v1.14.0 — File System Backup
 
 ### Added

@@ -775,6 +775,10 @@
   .proj-name-input:focus  { border-bottom-color: var(--hyland-navy-mid); }
 
   /* ── Daily summary total row ── */
+  .ds-item { padding: 1px 0; }
+  .ds-item-min { font-family: var(--mono, 'IBM Plex Mono', monospace); font-size: 12px; color: var(--text-3, var(--text-2)); }
+  .note-flag { font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; padding: 1px 6px; border-radius: 8px; margin-left: 4px; cursor: help; background: var(--amber-bg, #fff4d6); color: var(--amber, #8a5a00); }
+  .note-flag-missing { background: var(--red-bg, #fde4e4); color: var(--red, #b3261e); }
   .ds-total-row td {
     font-weight: 600; font-family: var(--mono);
     border-top: 1.5px solid var(--border-med);
@@ -1276,7 +1280,7 @@
         <div class="field">
           <label class="label">Task</label>
           <div class="ac-wrap">
-            <textarea id="task-input-0" placeholder="What are you working on?"
+            <textarea id="task-input-0" placeholder="What, which part of the project, and why"
               oninput="showAC(0, this.value)"
               onblur="hideAC(0)"></textarea>
             <div class="ac-dropdown" id="task-ac-0"></div>
@@ -1304,7 +1308,7 @@
         <div class="field">
           <label class="label">Task</label>
           <div class="ac-wrap">
-            <textarea id="task-input-1" placeholder="What are you working on?"
+            <textarea id="task-input-1" placeholder="What, which part of the project, and why"
               oninput="showAC(1, this.value)"
               onblur="hideAC(1)"></textarea>
             <div class="ac-dropdown" id="task-ac-1"></div>
@@ -1472,8 +1476,8 @@
     </div>
 
     <div class="entry-modal modal-field">
-      <label class="label" for="em-task">Task description</label>
-      <textarea id="em-task" placeholder="What was worked on?" style="min-height:64px;"></textarea>
+      <label class="label" for="em-task">Detail (what, which part, why)</label>
+      <textarea id="em-task" placeholder="What was done, for which part of the project, and why. Describe this day's work only." style="min-height:64px;"></textarea>
     </div>
 
     <div class="entry-modal modal-field-row">
@@ -2204,6 +2208,26 @@ function togglePSA(dateKey, projectId) {
 
 function setDailySummaryDay(d) { dailySummaryFilter = d; renderDailySummary(); }
 
+function normNote(t) { return (t || '').toLowerCase().replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim(); }
+function escHtml(t) { return String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
+function entryLine(e) { return (e.task || '').trim() + ' (' + e.minutes + ')'; }
+
+// Flags a note: 'missing', 'thin' (under 4 words or 20 chars), or 'repeat' (same text on another day this week for this project)
+function noteFlag(e, weekDaysList) {
+  const t = (e.task || '').trim();
+  if (!t) return 'missing';
+  const n = normNote(t);
+  if (n.length < 20 || n.split(' ').length < 4) return 'thin';
+  const dup = state.log.some(o => o.id !== e.id && o.projectId === e.projectId && o.date !== e.date &&
+    weekDaysList.includes(o.date) && normNote(o.task) === n);
+  return dup ? 'repeat' : '';
+}
+const FLAG_TEXT = {
+  missing: 'No detail entered',
+  thin:    'Too thin: add what was done, which part of the project, and why',
+  repeat:  'Same note appears on another day this week: describe this day\'s work'
+};
+
 function renderDailySummary() {
   const days      = weekDays(weekOffset);
   const today     = todayKey();
@@ -2241,23 +2265,24 @@ function renderDailySummary() {
   entries.forEach(e => {
     if (!grouped[e.projectId]) {
       projOrder.push(e.projectId);
-      grouped[e.projectId] = { projectName: e.projectName, billable: e.billable, minutes: 0, ids: [], tasks: [] };
+      grouped[e.projectId] = { projectName: e.projectName, billable: e.billable, minutes: 0, ids: [], tasks: [], items: [] };
     }
     grouped[e.projectId].minutes += e.minutes;
     grouped[e.projectId].ids.push(e.id);
     if (e.task) grouped[e.projectId].tasks.push(e.task);
+    grouped[e.projectId].items.push(e);
   });
+  let flagCount = 0;
 
   // Sort: Internal first, then A-Z within each group
   const sortedOrder = sortProjectList(
     projOrder.map(pid => ({ id: pid, name: grouped[pid].projectName }))
   ).map(p => p.id);
 
-  countEl.textContent = sortedOrder.length + ' project' + (sortedOrder.length === 1 ? '' : 's');
 
   let html = `<table class="log-table"><thead><tr>
     <th style="width:25%">Project</th>
-    <th>Tasks</th>
+    <th>Detail (minutes per item)</th>
     <th class="right" style="width:12%">Time</th>
     <th class="right" style="width:15%">Type</th>
     <th class="right" style="width:36px;" title="Copy tasks">⎘</th>
@@ -2267,11 +2292,16 @@ function renderDailySummary() {
   sortedOrder.forEach(pid => {
     const g       = grouped[pid];
     const idsAttr = JSON.stringify(g.ids).replace(/"/g, '&quot;');
-    const taskStr = g.tasks.join(', ');
+    const taskStr = g.items.map(e => {
+      const f = noteFlag(e, days);
+      if (f) flagCount++;
+      const flagHtml = f ? ` <span class="note-flag note-flag-${f}" title="${escHtml(FLAG_TEXT[f])}">${f === 'missing' ? 'no detail' : f === 'thin' ? 'thin' : 'repeat'}</span>` : '';
+      return `<div class="ds-item">${e.task ? escHtml(e.task) : '<em>(no detail)</em>'} <span class="ds-item-min">(${e.minutes})</span>${flagHtml}</div>`;
+    }).join('');
     const logged  = !!state.psaLogged[psaKey(filterDate, pid)];
     html += `<tr class="${logged ? 'psa-logged-row' : ''}">
       <td><div class="log-project">${g.projectName}</div></td>
-      <td style="color:var(--text-2);line-height:1.5;font-size:13px;">${taskStr || '—'}</td>
+      <td style="color:var(--text-2);line-height:1.5;font-size:13px;">${taskStr}</td>
       <td class="mono">${fmtDecimal(g.minutes)}</td>
       <td class="right"><span class="badge ${g.billable ? 'badge-bill' : 'badge-nonbill'}">${g.billable ? 'Billable' : 'Non-bill.'}</span></td>
       <td class="right">
@@ -2296,6 +2326,8 @@ function renderDailySummary() {
 
   html += '</table>';
   body.innerHTML = html;
+  countEl.textContent = sortedOrder.length + ' project' + (sortedOrder.length === 1 ? '' : 's') +
+    (flagCount ? ' · ' + flagCount + ' note' + (flagCount === 1 ? '' : 's') + ' to fix' : '');
 }
 
 // ── Weekly summary ────────────────────────────
@@ -2449,9 +2481,10 @@ function resetWeek() {
 function copyGroupTasks(btn) {
   const ids  = JSON.parse(btn.dataset.ids);
   const text = ids
-    .map(id => state.log.find(e => e.id === id)?.task)
-    .filter(Boolean)
-    .join(', ');
+    .map(id => state.log.find(e => e.id === id))
+    .filter(e => e && e.task)
+    .map(entryLine)
+    .join('\n');
   navigator.clipboard.writeText(text).then(() => {
     btn.textContent = '✓'; btn.classList.add('copied');
     setTimeout(() => { btn.textContent = '⎘'; btn.classList.remove('copied'); }, 1500);
@@ -3320,7 +3353,15 @@ function copyAIResult() {
 }
 
 function applyAIResult() {
-  if (aiApplyCallback) { aiApplyCallback(document.getElementById('ai-result-text').value); closeAIModal(); }
+  if (!aiApplyCallback) return;
+  if (aiApplyCallback(document.getElementById('ai-result-text').value) === false) {
+    const b = document.getElementById('ai-apply-btn');
+    const old = b.textContent;
+    b.textContent = 'One line per entry';
+    setTimeout(() => { b.textContent = old; }, 2500);
+    return;
+  }
+  closeAIModal();
 }
 
 // ── Task cleanup ──────────────────────────────
@@ -3336,32 +3377,45 @@ function getGroupedEntry(pid, filterDate) {
 }
 
 async function cleanupTaskText(pid, filterDate) {
+  const entries = state.log.filter(e => e.date === filterDate && e.projectId === pid && e.task);
+  if (!entries.length) return;
   const g = getGroupedEntry(pid, filterDate);
-  if (!g) return;
-  openAIModal('✨ Clean Up Task Description');
+  const wk = weekDays(weekOffset);
+  const others = state.log.filter(e => e.projectId === pid && e.date !== filterDate && wk.includes(e.date) && e.task)
+    .sort((a, b) => a.date.localeCompare(b.date))
+    .map(e => `${dayLabel(e.date)}: ${e.task}`);
+  openAIModal('✨ Clean Up Task Detail');
   showAILoading();
-  const system = 'You are a professional timesheet assistant for a technology consulting firm (Hyland Professional Services). You rewrite task notes for professional timesheets and PSA billing records.';
-  const user   = `Rewrite the following task description to be clear, professional, and suitable for a client-facing timesheet.
+  const system = 'You are a professional timesheet assistant for a technology consulting firm (Hyland Professional Services). You rewrite task notes for PSA timecard entries.';
+  const user = `Rewrite each numbered note below for a PSA timecard. Each note should state what was worked on, for which part of the project, and why, using only what the original implies.
 
 Rules:
-- Expand all abbreviations and acronyms
-- Use professional language and complete sentences
-- Be concise: 1–2 sentences maximum
-- Preserve all meaningful information from the original
-- Use past tense
-- Do NOT add information not implied by the original
+- Expand abbreviations and acronyms
+- One sentence per note, past tense, professional
+- Keep notes separate and in the same order. Do not merge, split, or drop any
+- Do NOT add facts, deliverables, or reasons not implied by the original. If the original lacks the part of the project or the reason, leave it out rather than inventing it
+- Do NOT include minutes in the text
+- Do NOT reuse wording from the other-day notes listed below. This day's notes must describe this day's work
 
 Project: ${g.projectName} (${g.billable ? 'Billable' : 'Non-billable'})
 Date: ${dayLabel(filterDate)}
-Hours logged: ${fmtDecimal(g.minutes)}
-Original tasks: "${g.tasks.join('; ')}"
+Notes for this day:
+${entries.map((e, i) => `${i + 1}. ${e.task}`).join('\n')}
+${others.length ? '\nNotes on other days this week (context only):\n' + others.join('\n') : ''}
 
-Return ONLY the cleaned task text. Nothing else.`;
+Return ONLY a JSON array of ${entries.length} strings in order. No other text.`;
   try {
-    const result = await callClaude(system, user);
-    showAIResult(result.trim(), cleaned => {
-      state.log.forEach(e => { if (e.projectId === pid && e.date === filterDate) e.task = cleaned; });
-      saveState(); renderDailySummary();
+    const raw = await callClaude(system, user);
+    let arr = null;
+    try { const m = raw.match(/\[[\s\S]*\]/); arr = JSON.parse(m ? m[0] : raw); } catch (_) {}
+    if (!Array.isArray(arr) || arr.length !== entries.length) { showAIResult(raw.trim()); return; }
+    const ids = entries.map(e => e.id);
+    showAIResult(arr.map(x => String(x).trim()).join('\n'), text => {
+      const lines = text.split('\n').map(l => l.trim()).filter(Boolean);
+      if (lines.length !== ids.length) return false;
+      ids.forEach((id, i) => { const e = state.log.find(x => x.id === id); if (e) e.task = lines[i]; });
+      invalidateTaskHistoryCache();
+      saveState(); renderDailySummary(); renderLogTab();
     });
   } catch(e) {
     showAIError(e.message === 'no_key' ? 'No API key configured. Open Settings → AI.' : e.message);
